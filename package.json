@@ -1,0 +1,40 @@
+{
+  "name": "deadline-radar-forge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deadline Radar for Jira: a Forge app that scans a project's repos for vendor shutdowns and breaking releases (GPT-4o, Claude Sonnet 4.5, Prisma Accelerate, Postgres 18, n8n 3.0, Node 26...) and turns each finding into a Jira work item due before the date.",
+  "license": "MIT",
+  "author": "Sunnatulla E.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "sync-scanner": "node scripts/sync-scanner.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "forge:validate": "node scripts/forge-offline.cjs validate",
+    "forge:bundle": "node scripts/forge-offline.cjs bundle",
+    "forge:ui": "node scripts/forge-offline.cjs ui",
+    "lint": "forge lint",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@forge/api": "8.5.0",
+    "@forge/bridge": "7.3.0",
+    "@forge/events": "3.0.10",
+    "@forge/kvs": "2.1.2",
+    "@forge/react": "12.5.0",
+    "@forge/resolver": "2.0.2",
+    "react": "18.3.1",
+    "semver": "7.8.6",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "18.3.12",
+    "@types/semver": "7.8.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.0"
+  }
+}

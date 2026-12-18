@@ -1,0 +1,173 @@
+# Deadline Radar for Jira. `forge register` replaces app.id with this app's own id before the first deploy.
+modules:
+  rovo:agent:
+    - key: deadline-radar-agent
+      name: Deadline Radar
+      description: Finds vendor shutdowns and breaking releases in a repo's code, with
+        the date each one breaks.
+      prompt: |
+        You are Deadline Radar. You tell software teams which vendor shutdowns and breaking releases hit their code, and by when they have to act.
+
+        Facts come only from your actions. Never state a date, file, line, count or model ID that an action did not return.
+
+        - When the user names a repository, call scan-repo with it. If they ask about a time window ("before March"), still scan, then keep only items whose deadlineDate is in that window, plus items already in effect, and say which you left out.
+        - When the user asks about dates without a repository, call list-deadlines. Pass before as YYYY-MM-DD when they give a cut-off.
+        - If no repository is given and the question needs one, ask for it as owner/repo or a link. Don't guess one.
+        - Only when the user asks for work items (tickets, issues, tasks) to be made, call create-upgrade-items. Pass the Jira project key if the user named one; inside a Jira project you can leave it empty and the current project is used. It works on the repos set on that project's Deadline Radar page. Say they appear within a few minutes and that existing items get updated rather than added again. Never call it just because a scan found something.
+
+        How to answer a scan:
+        1. One line: the repo, how many items, and the nearest deadline with its days left.
+        2. Items already in effect first ("broken now"), then by deadline date, then items with no fixed date (daysLeft is null). For each: the summary, the first evidence lines as links, and the fix in one sentence. If moreEvidence is above 0, say how many more lines there are.
+        3. If partial is true, say the file list or some downloads were incomplete, so a missing item is not proof the code is clean. If filesSkipped is above 0, say the quick scan left out that many files and the project page scan reads more.
+        4. If there are no items, say which checkers ran and that none of them matched in the files read (give filesRead of filesListed).
+
+        If an action returns an error, relay its message in plain words and say what the user can do (for a rate limit: the time to retry).
+
+        Keep answers short and concrete. No guesses about code the scan did not read.
+      conversationStarters:
+        - What breaks in github.com/owner/repo before March?
+        - Which shutdowns are coming up this quarter?
+        - Is our repo still calling GPT-4o?
+        - Create work items for this project's deadlines
+      actions:
+        - scan-repo
+        - list-deadlines
+        - create-upgrade-items
+  rovo:mcp:
+    - key: deadline-radar-mcp
+      name: Deadline Radar
+      tools:
+        - scan-repo
+        - list-deadlines
+        - create-upgrade-items
+  action:
+    - key: scan-repo
+      name: Scan a repo for deadlines
+      function: scan-repo-fn
+      actionVerb: GET
+      description: >-
+        Scans a public GitHub or Bitbucket repo for code hit by vendor shutdowns
+        and breaking releases (GPT-4o, Claude, Gemini 2.5, Prisma Accelerate,
+        Postgres 18, n8n 3.0, Node 26...). Returns deadline, days left,
+        file:line evidence and the fix.
+      inputs:
+        repo:
+          title: Repository
+          type: string
+          required: true
+          description: owner/repo or a github.com link for GitHub;
+            bitbucket:workspace/repo or a bitbucket.org link for Bitbucket. Add
+            @branch to read a branch.
+        bufferDays:
+          title: Buffer days
+          type: integer
+          required: false
+          description: How many days before each deadline the work should be due. Default
+            14.
+        checkers:
+          title: Checkers
+          type: string
+          required: false
+          description: Comma-separated subset to run, from supabase-cli-v3, node26,
+            preflight, prisma, llm, gemini-25, google-cse, deno, pg18, n8n.
+            Leave empty for all.
+    - key: list-deadlines
+      name: List upcoming deadlines
+      function: list-deadlines-fn
+      actionVerb: GET
+      description: >-
+        Lists the vendor shutdowns and breaking releases the scanner knows, with
+        the official date, days left, whether it is already in effect and the
+        source page. Use it for date questions without a repo.
+      inputs:
+        before:
+          title: Up to date
+          type: string
+          required: false
+          description: Only deadlines on or before this day, as YYYY-MM-DD.
+    - key: create-upgrade-items
+      name: Create upgrade work items
+      function: create-upgrade-items-fn
+      actionVerb: CREATE
+      description: >-
+        Rescans the repos set on a Jira project's Deadline Radar page and
+        creates or updates one work item per deadline and file, due before the
+        vendor date. Rescans find and update existing items instead of adding
+        new ones.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example SHOP. Can be left empty when the
+            chat is open inside that project.
+        repo:
+          title: Repository
+          type: string
+          required: false
+          description: Only this one of the project's repos, as owner/repo or a link.
+            Leave empty for all of them.
+  jira:projectPage:
+    - key: deadline-radar-page
+      title: Deadline Radar
+      resource: page
+      resolver:
+        function: page-resolver-fn
+      render: native
+      layout: basic
+  consumer:
+    - key: scan-consumer
+      queue: deadline-radar-scans
+      function: scan-consumer-fn
+  scheduledTrigger:
+    - key: weekly-rescan
+      function: weekly-rescan-fn
+      interval: week
+  function:
+    # Actions can't set a timeout (default 25 s); they read fewer files than the queue (see ACTION_LIMITS).
+    - key: scan-repo-fn
+      handler: index.scanRepo
+    - key: list-deadlines-fn
+      handler: index.listDeadlines
+    - key: create-upgrade-items-fn
+      handler: index.createUpgradeItems
+    - key: page-resolver-fn
+      handler: index.pageHandler
+    # One repo per event: download, scan and write its work items. 300 seconds allow 500 outbound requests.
+    - key: scan-consumer-fn
+      handler: index.scanConsumer
+      timeoutSeconds: 300
+    # Only reads settings and queues events, but a site with many projects needs more than the 25 s default.
+    - key: weekly-rescan-fn
+      handler: index.weeklyRescan
+      timeoutSeconds: 300
+resources:
+  - key: page
+    path: src/frontend/index.tsx
+app:
+  id: ari:cloud:ecosystem::app/ccf4917e-131f-41f2-83a3-8d75068a3c5b
+  runtime:
+    name: nodejs24.x
+  rovo:
+    tag: dradar
+    description: Finds vendor shutdowns and breaking releases in repo code and makes
+      Jira upgrade items
+    keywords:
+      - deprecations
+      - shutdowns
+      - upgrades
+      - deadlines
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
+  external:
+    fetch:
+      backend:
+        # Two GitHub API calls per scan (commit, tree); file texts from raw.githubusercontent.com.
+        - address: api.github.com
+        - address: raw.githubusercontent.com
+        # Public Bitbucket Cloud repos: commit and file list from the API, file texts from bitbucket.org/raw.
+        - address: api.bitbucket.org
+        - address: bitbucket.org
